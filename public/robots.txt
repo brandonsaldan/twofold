@@ -2,4 +2,7 @@ User-agent: *
 Allow: /
 Disallow: /data/
 
+User-agent: meta-webindexer
+Disallow: /
+
 Sitemap: https://twofold.brandonsaldan.com/sitemap.xml
