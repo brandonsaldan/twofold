@@ -48,10 +48,13 @@ async function assetsIn(directory) {
     else if (!path.endsWith('.map')) assets.push(`/${path.slice(5).replaceAll('\\', '/')}`)
   }
 }
-const uncached = /^\/(?:snps|explore|conditions|medicines|genes)\/|^\/(?:sitemap\.xml|robots\.txt|data\/search\.json|404\.html)$|^\/sitemaps\//
+const uncached = /^\/(?:snps|explore|conditions|medicines|genes)\/|^\/(?:sitemap\.xml|robots\.txt|data\/search\.json|404\.html|og\.png)$|^\/sitemaps\/|\/\.|\.(?:woff|txt)$/
 await assetsIn('dist')
-const precached = assets.filter(asset => !uncached.test(asset))
-const cacheName = `twofold-${Date.now()}`
-const worker = `const CACHE=${JSON.stringify(cacheName)};const ASSETS=${JSON.stringify(precached)};self.addEventListener('install',event=>{event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(ASSETS)).then(()=>self.skipWaiting()))});self.addEventListener('activate',event=>{event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(key=>key!==CACHE).map(key=>caches.delete(key)))).then(()=>self.clients.claim()))});self.addEventListener('fetch',event=>{if(event.request.method!=='GET'||new URL(event.request.url).origin!==self.location.origin)return;const url=new URL(event.request.url);const path=event.request.mode==='navigate'?(url.pathname.endsWith('/')?url.pathname+'index.html':url.pathname+'/index.html'):url.pathname;event.respondWith(caches.match(path).then(cached=>cached||fetch(event.request)))})`
+const precached = []
+for (const asset of assets.filter(asset => !uncached.test(asset))) {
+  const digest = createHash('sha256').update(await readFile(join('dist', asset))).digest('hex').slice(0, 16)
+  precached.push([asset, digest])
+}
+const worker = `const CACHE='twofold';const FILES=new Map(${JSON.stringify(precached)});const key=path=>path+'?v='+FILES.get(path);const keyOf=request=>{const url=new URL(request.url);return url.pathname+url.search};self.addEventListener('install',event=>{event.waitUntil(caches.open(CACHE).then(async cache=>{const stored=new Set((await cache.keys()).map(keyOf));await Promise.all([...FILES.keys()].filter(path=>!stored.has(key(path))).map(async path=>{const response=await fetch(path,{cache:'no-cache'});if(!response.ok)throw new Error(path);await cache.put(key(path),response)}))}).then(()=>self.skipWaiting()))});self.addEventListener('activate',event=>{event.waitUntil(Promise.all([caches.keys().then(names=>Promise.all(names.filter(name=>name!==CACHE).map(name=>caches.delete(name)))),caches.open(CACHE).then(async cache=>{const wanted=new Set([...FILES.keys()].map(key));await Promise.all((await cache.keys()).filter(request=>!wanted.has(keyOf(request))).map(request=>cache.delete(request)))})]).then(()=>self.clients.claim()))});self.addEventListener('fetch',event=>{if(event.request.method!=='GET')return;const url=new URL(event.request.url);if(url.origin!==self.location.origin)return;const path=event.request.mode==='navigate'?(url.pathname.endsWith('/')?url.pathname+'index.html':url.pathname+'/index.html'):url.pathname;if(!FILES.has(path))return;event.respondWith(caches.open(CACHE).then(cache=>cache.match(key(path))).then(cached=>cached||fetch(event.request)))})`
 await writeFile('dist/sw.js', worker)
 process.stdout.write(`CSP hashes: ${scripts.size} scripts, ${styles.size} styles across ${pages.length} pages, ${precached.length} of ${assets.length} files precached\n`)
